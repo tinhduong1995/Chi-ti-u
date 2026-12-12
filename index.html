@@ -156,6 +156,15 @@ textarea.in{height:120px;padding:10px 12px;font-size:13px}
 .icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(46px,1fr));gap:8px}
 .icons button{height:46px;border-radius:12px;background:var(--card);box-shadow:var(--sh);display:grid;place-items:center;border:2px solid transparent;color:var(--mut)}
 .icons button.on{border-color:var(--ink);color:var(--ink)}
+.fchips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.fc{height:36px;padding:0 12px 0 6px;border-radius:18px;background:var(--card);box-shadow:var(--sh);font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px;border:2px solid transparent;color:var(--mut)}
+.fc .ic{width:24px;height:24px;border-radius:8px}.fc.all{padding:0 14px}
+.fc.on{color:var(--ink);border-color:var(--ink)}
+.fsum{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;color:var(--mut);margin:10px 2px 0}
+.fsum button{color:var(--ink);font-weight:700;height:32px}
+.crow[data-jump]{cursor:pointer}
+.seg.sm{margin-top:8px}.seg.sm button{height:32px;font-size:13px}
+.more{width:100%;height:46px;font-weight:700;color:var(--ink);border-top:1px solid var(--line)}
 .toast{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translateX(-50%);background:var(--ink);color:var(--card);padding:10px 18px;border-radius:14px;font-weight:600;font-size:14px;z-index:90;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;text-align:center}
 .toast.on{opacity:1}
 </style>
@@ -175,6 +184,8 @@ textarea.in{height:120px;padding:10px 12px;font-size:13px}
   </section>
   <section class="view" id="v-rep">
     <div class="seg" id="rmode" style="margin-top:12px"><button data-m="month" class="on">Theo tháng</button><button data-m="year">Theo năm</button></div>
+    <div class="seg ty" id="rtype" style="margin-top:8px"><button data-t="all" class="on">Tổng quan</button><button data-t="in">Khoản thu</button><button data-t="out">Khoản chi</button></div>
+    <div id="rchips"></div>
     <div id="rep"></div>
   </section>
   <section class="view" id="v-set">
@@ -257,13 +268,23 @@ const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/đ/
 
 /* ---------- điều hướng ---------- */
 const now=new Date();let Y=now.getFullYear(),M=now.getMonth()+1,view='book',rmode='month',q='';
+let rtype='all',rcats=new Set(),rsort='date',rlimit=30;
 const ym=()=>`${Y}-${pad(M)}`;
 function shift(d){if(view==='rep'&&rmode==='year')Y+=d;else{M+=d;if(M<1){M=12;Y--}if(M>12){M=1;Y++}}render()}
 $('#prev').onclick=()=>shift(-1);$('#next').onclick=()=>shift(1);
 $$('nav.tabs button').forEach(b=>b.onclick=()=>{view=b.dataset.v;$$('nav.tabs button').forEach(x=>x.classList.toggle('on',x===b));$$('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+view));render();scrollTo(0,0)});
 $('#rmode').onclick=e=>{const b=e.target.closest('[data-m]');if(!b)return;rmode=b.dataset.m;$$('#rmode button').forEach(x=>x.classList.toggle('on',x===b));render()};
+$('#rtype').onclick=e=>{const b=e.target.closest('[data-t]');if(!b)return;rtype=b.dataset.t;rcats.clear();rlimit=30;render()};
+$('#rchips').onclick=e=>{const b=e.target.closest('[data-fc],[data-fa]');if(!b)return;if(b.dataset.fa!=null)rcats.clear();else{const n=b.dataset.fc;rcats.has(n)?rcats.delete(n):rcats.add(n)}rlimit=30;render()};
+$('#rep').addEventListener('click',e=>{const t=e.target;
+  const j=t.closest('[data-jump]');if(j){rtype=j.dataset.jump;rcats=new Set([j.dataset.jn]);rlimit=30;render();$('#rtype').scrollIntoView({block:'start',behavior:'smooth'});return}
+  if(t.closest('[data-clearf]')){rcats.clear();rlimit=30;render();return}
+  const tx=t.closest('[data-id]');if(tx)return editTx(tx.dataset.id);
+  const so=t.closest('[data-so]');if(so){rsort=so.dataset.so;rlimit=30;render();return}
+  if(t.closest('[data-more]')){rlimit+=50;render();return}
+  const tr=t.closest('[data-mm]');if(tr){M=+tr.dataset.mm;rmode='month';$$('#rmode button').forEach(b=>b.classList.toggle('on',b.dataset.m==='month'));render();scrollTo(0,0)}});
 $('#q').addEventListener('input',e=>{q=e.target.value;renderBook()});
-$('#places').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;if(b.dataset.p==='+')return editPlace(null);st.cur=b.dataset.p;save();render();b.scrollIntoView({inline:'center',block:'nearest',behavior:'smooth'})});
+$('#places').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;if(b.dataset.p==='+')return editPlace(null);st.cur=b.dataset.p;rcats.clear();rlimit=30;save();render();b.scrollIntoView({inline:'center',block:'nearest',behavior:'smooth'})});
 
 const inScope=t=>st.cur==='all'||t.p===st.cur;
 const sums=list=>{let i=0,o=0;for(const t of list){if(t.t==='in')i+=t.a;else o+=t.a}return {i,o,b:i-o}};
@@ -369,7 +390,7 @@ function catRows(list,t,total){
   const agg={};list.filter(x=>x.t===t).forEach(x=>{const k=x.p+'|'+x.c;agg[k]=(agg[k]||0)+x.a});
   const rows=Object.entries(agg).sort((a,b)=>b[1]-a[1]);if(!rows.length)return `<p class="note">Chưa có khoản ${t==='in'?'thu':'chi'} nào.</p>`;
   const top=rows[0][1];
-  return rows.map(([k,v])=>{const [p,c]=k.split('|'),ca=catOf(p,t,c);return `<div class="crow c-${t}"><span class="ic" style="${tint(ca.c)}">${icon(ca.ic,18)}</span><span class="nm">${esc(ca.n)}${st.cur==='all'?`<small>${esc(P(p)?.n||'')}</small>`:''}</span><span class="v num">${vnd(v)}<small>${(v/total*100).toFixed(v/total<.1?1:0)}%</small></span><div class="bar"><i style="width:${(v/top*100).toFixed(1)}%"></i></div></div>`}).join('');
+  return rows.map(([k,v])=>{const [p,c]=k.split('|'),ca=catOf(p,t,c);return `<div class="crow c-${t}" data-jump="${t}" data-jn="${esc(ca.n)}"><span class="ic" style="${tint(ca.c)}">${icon(ca.ic,18)}</span><span class="nm">${esc(ca.n)}${st.cur==='all'?`<small>${esc(P(p)?.n||'')}</small>`:''}</span><span class="v num">${vnd(v)}<small>${(v/total*100).toFixed(v/total<.1?1:0)}%</small></span><div class="bar"><i style="width:${(v/top*100).toFixed(1)}%"></i></div></div>`}).join('');
 }
 function placeRows(list){
   if(st.cur!=='all'||st.places.length<2)return '';
@@ -378,8 +399,61 @@ function placeRows(list){
 }
 
 /* ---------- Báo cáo ---------- */
+const catOpts=t=>{const ps=curP()?[curP()]:st.places,m=new Map();ps.forEach(p=>p.cats[t].forEach(c=>{if(!m.has(c.n))m.set(c.n,c)}));return [...m.values()]};
+const sumA=l=>l.reduce((s,x)=>s+x.a,0);
+const txRow=t=>{const c=catOf(t.p,t.t,t.c),pl=P(t.p),dt=t.d.split('-');return `<button class="tx" data-id="${t.id}"><span class="ic" style="${tint(c.c)}">${icon(c.ic)}</span><span class="nm">${esc(c.n)}<small>${dt[2]}/${dt[1]}${st.cur==='all'&&pl?` · <span class="tag" style="${tint(pl.c)}">${esc(pl.n)}</span>`:''}${t.n?' · '+esc(t.n):''}</small></span><span class="am num a-${t.t}">${t.t==='in'?'+':'−'}${vnd(t.a)}</span></button>`};
+function placeTypeRows(list,t,col){
+  if(st.cur!=='all'||st.places.length<2)return '';
+  const rows=st.places.map(p=>({p,v:sumA(list.filter(x=>x.p===p.id))})).sort((a,b)=>b.v-a.v),tot=sumA(list),mx=Math.max(1,...rows.map(r=>r.v));
+  return `<div class="panel"><h2>${t==='in'?'Thu':'Chi'} theo địa điểm</h2>`+rows.map(r=>`<div class="prow"><span class="ic" style="${tint(r.p.c)}">${icon(r.p.ic,18)}</span><span style="font-weight:600">${esc(r.p.n)}</span><span class="num" style="font-weight:700;text-align:right">${vnd(r.v)}<small style="display:block;color:var(--mut);font-weight:500;font-size:12px">${tot?(r.v/tot*100).toFixed(0):0}%</small></span><div class="bars"><i style="width:${(r.v/mx*100).toFixed(1)}%;background:${col}"></i></div></div>`).join('')+'</div>'}
+function renderRepType(C){
+  const t=rtype,col=t==='in'?C.in:C.out,W=t==='in'?'Thu':'Chi',w=t==='in'?'thu':'chi';
+  const match=x=>x.t===t&&(!rcats.size||rcats.has(catOf(x.p,x.t,x.c).n));
+  const fdesc=rcats.size?[...rcats].join(', '):`Tất cả danh mục ${w}`;
+  const share=(part,all)=>rcats.size&&all?`<span class="ch">Chiếm ${(part/all*100).toFixed(1).replace('.',',')}% tổng ${w}</span>`:'';
+  if(rmode==='month'){
+    const all=txM(Y,M),list=all.filter(match),pm=M===1?[Y-1,12]:[Y,M-1],tot=sumA(list),ptot=sumA(txM(...pm).filter(match)),allT=sumA(all.filter(x=>x.t===t));
+    const dim=daysIn(Y,M),isCur=ym()===today().slice(0,7),dc=isCur?new Date().getDate():dim,daily=Array(dim).fill(0);list.forEach(x=>daily[+x.d.slice(8)-1]+=x.a);
+    const big=list.reduce((m,x)=>!m||x.a>m.a?x:m,null),days=daily.filter(v=>v>0).length;
+    const sorted=[...list].sort(rsort==='amt'?(a,b)=>b.a-a.a:(a,b)=>b.d.localeCompare(a.d)||(b.ts||0)-(a.ts||0));
+    $('#rep').innerHTML=`<div class="fsum"><span>${esc(fdesc)} · ${list.length} khoản</span>${rcats.size?'<button data-clearf>Bỏ lọc</button>':''}</div>
+      <div class="kpis">
+      <div class="kpi"><div class="lbl"><span class="dot d-${t}"></span>Tổng ${w} tháng ${M}</div><b class="num">${vnd(tot)}</b>${share(tot,allT)||chg(tot,ptot,'tháng')}</div>
+      <div class="kpi"><div class="lbl">So với tháng trước</div><b class="num">${ptot?(tot>=ptot?'+':'−')+vnd(Math.abs(tot-ptot)):'–'}</b><span class="ch">Tháng ${pm[1]}: ${short(ptot)}${ptot?' · '+(tot>=ptot?'▲ ':'▼ ')+(Math.abs(tot-ptot)/ptot*100).toFixed(1).replace('.',',')+'%':''}</span></div>
+      <div class="kpi"><div class="lbl">Trung bình / ngày</div><b class="num">${vnd(tot/Math.max(1,dc))}</b><span class="ch">${days} ngày có phát sinh</span></div>
+      <div class="kpi"><div class="lbl">Khoản lớn nhất</div><b class="num">${big?vnd(big.a):'–'}</b><span class="ch">${big?esc(catOf(big.p,big.t,big.c).n)+' · '+big.d.slice(8)+'/'+big.d.slice(5,7):'&nbsp;'}</span></div></div>
+      ${placeTypeRows(list,t,col)}
+      <div class="panel"><h2>${W} từng ngày</h2><p class="sub">${esc(fdesc)} · chạm cột để xem</p><div class="fig" id="f3"><svg role="img" aria-label="Biểu đồ ${w} theo ngày"></svg><div class="tip"></div></div></div>
+      <div class="panel"><h2>${W} theo danh mục</h2><p class="sub">Tổng ${vnd(tot)}${rcats.size?'':' · chạm một dòng để lọc riêng'}</p>${catRows(list,t,tot)}</div>
+      <div class="panel" style="padding-bottom:0"><h2>Danh sách khoản ${w}</h2><div class="seg sm"><button data-so="date" class="${rsort==='date'?'on':''}">Mới nhất</button><button data-so="amt" class="${rsort==='amt'?'on':''}">Lớn nhất</button></div>
+      <div style="margin:8px -16px 0">${sorted.length?sorted.slice(0,rlimit).map(txRow).join(''):'<p class="note" style="padding:0 16px 16px">Không có khoản nào.</p>'}${sorted.length>rlimit?`<button class="more" data-more>Xem thêm ${Math.min(50,sorted.length-rlimit)} khoản (còn ${sorted.length-rlimit})</button>`:''}</div></div>`;
+    barChart($('#f3'),{labels:daily.map((_,i)=>i+1),series:[{v:daily,c:col}],tickEvery:W=>W<420?7:5,tipFor:i=>`<b>Ngày ${i+1}/${M}</b><br>${W} ${vnd(daily[i])}`});
+  }else{
+    const yl=txY(Y).filter(match),tot=sumA(yl),ptot=sumA(txY(Y-1).filter(match)),allT=sumA(txY(Y).filter(x=>x.t===t));
+    const ms=Array.from({length:12},(_,i)=>sumA(txM(Y,i+1).filter(match))),act=ms.filter(v=>v>0).length||1,bi=ms.indexOf(Math.max(...ms)),curM=Y===now.getFullYear()?now.getMonth():-1;
+    $('#rep').innerHTML=`<div class="fsum"><span>${esc(fdesc)} · ${yl.length} khoản</span>${rcats.size?'<button data-clearf>Bỏ lọc</button>':''}</div>
+      <div class="kpis">
+      <div class="kpi"><div class="lbl"><span class="dot d-${t}"></span>Tổng ${w} năm ${Y}</div><b class="num">${vnd(tot)}</b>${share(tot,allT)||chg(tot,ptot,'năm')}</div>
+      <div class="kpi"><div class="lbl">Trung bình / tháng</div><b class="num">${vnd(tot/act)}</b><span class="ch">trên ${act} tháng có phát sinh</span></div>
+      <div class="kpi"><div class="lbl">Tháng cao nhất</div><b class="num">${tot?'Tháng '+(bi+1):'–'}</b><span class="ch">${tot?vnd(ms[bi]):'&nbsp;'}</span></div>
+      <div class="kpi"><div class="lbl">Số khoản</div><b class="num">${yl.length.toLocaleString('vi-VN')}</b><span class="ch">${yl.length?'Trung bình '+short(tot/yl.length)+' / khoản':'&nbsp;'}</span></div></div>
+      ${placeTypeRows(yl,t,col)}
+      <div class="panel"><h2>${W} từng tháng</h2><p class="sub">${esc(fdesc)}</p><div class="fig" id="f4"><svg role="img" aria-label="Biểu đồ ${w} theo tháng"></svg><div class="tip"></div></div></div>
+      <div class="panel"><h2>Bảng ${w} ${Y}</h2><p class="sub">Chạm một tháng để xem chi tiết tháng đó với cùng bộ lọc.</p>
+      <div class="scroll"><table><thead><tr><th>Tháng</th><th>${W}</th><th>% năm</th><th>So tháng trước</th></tr></thead><tbody>
+      ${ms.map((v,i)=>{const pv=i?ms[i-1]:0,d=v&&pv?(v-pv)/pv*100:null;return `<tr class="${i===curM?'cur':''}" data-mm="${i+1}"><td>Tháng ${i+1}</td><td>${v?short(v):'–'}</td><td>${v&&tot?(v/tot*100).toFixed(0)+'%':'–'}</td><td>${d==null?'–':(d>=0?'▲ ':'▼ ')+Math.abs(d).toFixed(0)+'%'}</td></tr>`}).join('')}
+      <tr class="tot"><td>Cả năm</td><td>${short(tot)}</td><td>${tot?'100%':'–'}</td><td></td></tr></tbody></table></div></div>
+      <div class="panel"><h2>${W} theo danh mục cả năm</h2><p class="sub">Tổng ${vnd(tot)}${rcats.size?'':' · chạm một dòng để lọc riêng'}</p>${catRows(yl,t,tot)}</div>`;
+    barChart($('#f4'),{labels:ms.map((_,i)=>'T'+(i+1)),series:[{v:ms,c:col}],tickEvery:W=>W<380?2:1,tipFor:i=>`<b>Tháng ${i+1}/${Y}</b><br>${W} ${vnd(ms[i])}${tot?'<br>'+(ms[i]/tot*100).toFixed(0)+'% cả năm':''}`});
+  }
+}
 function renderRep(){
   const C=COL(),bl=balLabel();
+  $$('#rtype button').forEach(b=>b.classList.toggle('on',b.dataset.t===rtype));
+  if(rtype!=='all'){const opts=catOpts(rtype);[...rcats].forEach(n=>{if(!opts.some(o=>o.n===n))rcats.delete(n)});
+    $('#rchips').innerHTML=`<div class="fchips"><button class="fc all ${rcats.size?'':'on'}" data-fa>Tất cả danh mục</button>${opts.map(o=>`<button class="fc ${rcats.has(o.n)?'on':''}" data-fc="${esc(o.n)}"><span class="ic" style="${tint(o.c)}">${icon(o.ic,14)}</span>${esc(o.n)}</button>`).join('')}</div>`;
+    return renderRepType(C)}
+  $('#rchips').innerHTML='';
   if(rmode==='month'){
     const list=txM(Y,M),s=sums(list),pm=M===1?[Y-1,12]:[Y,M-1],ps=sums(txM(...pm)),dim=daysIn(Y,M);
     const isCur=ym()===today().slice(0,7),dc=isCur?new Date().getDate():dim;
@@ -416,7 +490,6 @@ function renderRep(){
       <div class="panel"><h2>Thu theo nguồn cả năm</h2><p class="sub">Tổng ${vnd(ys.i)}</p>${catRows(yl,'in',ys.i)}</div>`;
     barChart($('#f2'),{labels:ms.map((_,i)=>'T'+(i+1)),series:[{v:ms.map(m=>m.i),c:C.in},{v:ms.map(m=>m.o),c:C.out}],tickEvery:W=>W<380?2:1,
       tipFor:i=>`<b>Tháng ${i+1}/${Y}</b><br>Thu ${vnd(ms[i].i)}<br>Chi ${vnd(ms[i].o)}<br>${bl} ${sgn(ms[i].b)}`});
-    $('#rep').querySelector('tbody').onclick=e=>{const tr=e.target.closest('[data-mm]');if(!tr)return;M=+tr.dataset.mm;rmode='month';$$('#rmode button').forEach(b=>b.classList.toggle('on',b.dataset.m==='month'));render();scrollTo(0,0)};
   }
 }
 
